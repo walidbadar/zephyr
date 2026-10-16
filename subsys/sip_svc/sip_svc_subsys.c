@@ -178,7 +178,7 @@ uint32_t sip_svc_register(void *ct, void *priv_data)
 		ctrl->clients[c_idx].state = SIP_SVC_CLIENT_ST_IDLE;
 		ctrl->clients[c_idx].priv_data = priv_data;
 		k_mutex_unlock(&ctrl->data_mutex);
-		LOG_INF("Register the client channel 0x%x", ctrl->clients[c_idx].token);
+		LOG_DBG("Register the client channel 0x%x", ctrl->clients[c_idx].token);
 		return ctrl->clients[c_idx].token;
 	}
 
@@ -224,7 +224,7 @@ int sip_svc_unregister(void *ct, uint32_t c_token)
 		return -ECANCELED;
 	}
 
-	LOG_INF("Unregister the client channel 0x%x", ctrl->clients[c_idx].token);
+	LOG_DBG("Unregister the client channel 0x%x", ctrl->clients[c_idx].token);
 	ctrl->clients[c_idx].id = SIP_SVC_ID_INVALID;
 	ctrl->clients[c_idx].state = SIP_SVC_CLIENT_ST_INVALID;
 	ctrl->clients[c_idx].token = SIP_SVC_ID_INVALID;
@@ -309,7 +309,7 @@ int sip_svc_open(void *ct, uint32_t c_token, k_timeout_t k_timeout)
 
 		/* Make the client state to be open */
 		ctrl->clients[c_idx].state = SIP_SVC_CLIENT_ST_OPEN;
-		LOG_INF("0x%x successfully opened a connection with sip_svc", c_token);
+		LOG_DBG("0x%x successfully opened a connection with sip_svc", c_token);
 		k_mutex_unlock(&ctrl->data_mutex);
 		return 0;
 	} while (sip_svc_poll_again(end));
@@ -367,7 +367,7 @@ int sip_svc_close(void *ct, uint32_t c_token, struct sip_svc_request *pre_close_
 #endif
 	k_mutex_unlock(&ctrl->data_mutex);
 
-	LOG_INF("Close the client channel 0x%x", ctrl->clients[c_idx].token);
+	LOG_DBG("Close the client channel 0x%x", ctrl->clients[c_idx].token);
 	return 0;
 }
 
@@ -383,7 +383,7 @@ static void sip_svc_callback(struct sip_svc_controller *ctrl, uint32_t trans_id,
 		return;
 	}
 
-	LOG_INF("Got response for trans id 0x%x", trans_id);
+	LOG_DBG("Got response for trans id 0x%x", trans_id);
 
 	err = k_mutex_lock(&ctrl->data_mutex, K_FOREVER);
 	if (err != 0) {
@@ -411,7 +411,7 @@ static void sip_svc_callback(struct sip_svc_controller *ctrl, uint32_t trans_id,
 
 		((sip_svc_cb_fn)(trans_id_item->arg1))(ctrl->clients[c_idx].token, response);
 	} else {
-		LOG_INF("Resp data is released as the client channel is closed");
+		LOG_DBG("Resp data is released as the client channel is closed");
 		/* Free response memory space if callback is skipped.*/
 		data_addr =
 			(((uint64_t)trans_id_item->arg2) << 32) | ((uint64_t)trans_id_item->arg3);
@@ -423,7 +423,7 @@ static void sip_svc_callback(struct sip_svc_controller *ctrl, uint32_t trans_id,
 
 	/* Free trans id */
 	sip_svc_id_map_remove_item(ctrl->trans_id_map, trans_id);
-	sip_svc_id_mgr_free(ctrl->clients[c_idx].trans_idx_pool,
+	sip_svc_id_mgr_free(ctrl->trans_idx_pool,
 			    sip_svc_plat_get_trans_idx(ctrl->dev, trans_id));
 
 	if (ctrl->clients[c_idx].active_trans_cnt != 0) {
@@ -485,7 +485,7 @@ static int sip_svc_request_handler(struct sip_svc_controller *ctrl)
 	++ctrl->active_job_cnt;
 
 	/* Trigger smc call */
-	LOG_INF("%s : triggering %s call", __func__, ctrl->method);
+	LOG_DBG("%s : triggering %s call", __func__, ctrl->method);
 	LOG_DBG("\theader         %08x", request.header);
 	LOG_DBG("\tresp_data_addr %08llx", request.resp_data_addr);
 	LOG_DBG("\tresp_data_size %d", request.resp_data_size);
@@ -548,7 +548,7 @@ static int sip_svc_async_response_handler(struct sip_svc_controller *ctrl)
 
 	/* Return if no busy job id */
 	if (ctrl->active_async_job_cnt == 0) {
-		LOG_INF("Async resp job queue is empty");
+		LOG_DBG("Async resp job queue is empty");
 		return 0;
 	}
 
@@ -559,7 +559,7 @@ static int sip_svc_async_response_handler(struct sip_svc_controller *ctrl)
 	}
 
 	/* Trigger SMC call */
-	LOG_INF("%s : triggering %s call", __func__, ctrl->method);
+	LOG_DBG("%s : triggering %s call", __func__, ctrl->method);
 	LOG_DBG("%s (polling async response)", ctrl->method);
 
 	sip_supervisory_call(ctrl->dev, a0, a1, a2, a3, a4, a5, a6, a7, &res);
@@ -613,7 +613,7 @@ static int sip_svc_async_response_handler(struct sip_svc_controller *ctrl)
 
 	/* Check again is there any async busy job id */
 	if (ctrl->active_async_job_cnt == 0) {
-		LOG_INF("Async resp job queue is serviced");
+		LOG_DBG("Async resp job queue is serviced");
 		return 0;
 	}
 
@@ -641,8 +641,8 @@ static void sip_svc_thread(void *ctrl_ptr, void *arg2, void *arg3)
 				k_usleep(CONFIG_ARM_SIP_SVC_SUBSYS_ASYNC_POLLING_DELAY);
 			}
 		}
-		LOG_INF("Suspend thread, all transactions are completed");
-		k_thread_suspend(ctrl->tid);
+		LOG_DBG("Suspend thread, all transactions are completed");
+		k_sem_take(&ctrl->thread_sem, K_FOREVER);
 	}
 }
 
@@ -683,7 +683,7 @@ int sip_svc_send(void *ct, uint32_t c_token, struct sip_svc_request *request, si
 	}
 
 	/* Allocate a trans id for the request */
-	trans_idx = sip_svc_id_mgr_alloc(ctrl->clients[c_idx].trans_idx_pool);
+	trans_idx = sip_svc_id_mgr_alloc(ctrl->trans_idx_pool);
 	if (trans_idx == SIP_SVC_ID_INVALID) {
 		LOG_ERR("Fail to allocate transaction id");
 		k_mutex_unlock(&ctrl->data_mutex);
@@ -694,7 +694,7 @@ int sip_svc_send(void *ct, uint32_t c_token, struct sip_svc_request *request, si
 	/* Additional check for an unsupported condition*/
 	if (((int)trans_id) < 0) {
 		LOG_ERR("Unsupported condition, trans_id < 0");
-		sip_svc_id_mgr_free(ctrl->clients[c_idx].trans_idx_pool, trans_idx);
+		sip_svc_id_mgr_free(ctrl->trans_idx_pool, trans_idx);
 		k_mutex_unlock(&ctrl->data_mutex);
 		return -ENOTSUP;
 	}
@@ -710,17 +710,17 @@ int sip_svc_send(void *ct, uint32_t c_token, struct sip_svc_request *request, si
 				       request->priv_data, (void *)(uint64_t)c_idx) != 0) {
 
 		LOG_ERR("Fail to insert transaction id to map");
-		sip_svc_id_mgr_free(ctrl->clients[c_idx].trans_idx_pool, trans_idx);
+		sip_svc_id_mgr_free(ctrl->trans_idx_pool, trans_idx);
 		k_mutex_unlock(&ctrl->data_mutex);
 		return -ENOMSG;
 	}
 
 	/* Insert request to MSGQ */
-	LOG_INF("send command to msgq");
+	LOG_DBG("send command to msgq");
 	if (k_msgq_put(&ctrl->req_msgq, (void *)request, K_NO_WAIT) != 0) {
 		LOG_ERR("Request msgq full");
 		sip_svc_id_map_remove_item(ctrl->trans_id_map, trans_id);
-		sip_svc_id_mgr_free(ctrl->clients[c_idx].trans_idx_pool, trans_idx);
+		sip_svc_id_mgr_free(ctrl->trans_idx_pool, trans_idx);
 		k_mutex_unlock(&ctrl->data_mutex);
 		return -ENOBUFS;
 	}
@@ -729,13 +729,13 @@ int sip_svc_send(void *ct, uint32_t c_token, struct sip_svc_request *request, si
 	if (!ctrl->tid) {
 		LOG_ERR("Thread not spawned during init");
 		sip_svc_id_map_remove_item(ctrl->trans_id_map, trans_id);
-		sip_svc_id_mgr_free(ctrl->clients[c_idx].trans_idx_pool, trans_idx);
+		sip_svc_id_mgr_free(ctrl->trans_idx_pool, trans_idx);
 		k_mutex_unlock(&ctrl->data_mutex);
 		return -EHOSTDOWN;
 	}
 
-	LOG_INF("Wakeup sip_svc thread");
-	k_thread_resume(ctrl->tid);
+	LOG_DBG("Wakeup sip_svc thread");
+	k_sem_give(&ctrl->thread_sem);
 	k_mutex_unlock(&ctrl->data_mutex);
 
 	return (int)trans_id;
@@ -791,13 +791,12 @@ void *sip_svc_get_controller(char *method)
 
 static int sip_svc_subsys_init(void)
 {
-	int ret = 0;
 	uint32_t ctrl_count = 0;
 	char *msgq_buf = NULL;
 	struct device *dev = NULL;
 	struct sip_svc_client *client = NULL;
 
-	LOG_INF("Start of %s", __func__);
+	LOG_DBG("Start of %s", __func__);
 
 	STRUCT_SECTION_COUNT(sip_svc_controller, &ctrl_count);
 	__ASSERT(ctrl_count <= 2, "There should be at most 2 controllers");
@@ -814,7 +813,7 @@ static int sip_svc_subsys_init(void)
 		}
 		dev = (struct device *)(ctrl->dev);
 
-		LOG_INF("Got registered conduit %.*s", (int)sizeof(ctrl->method), ctrl->method);
+		LOG_DBG("Got registered conduit %.*s", (int)sizeof(ctrl->method), ctrl->method);
 
 		ctrl->async_resp_data = k_malloc(ctrl->resp_size);
 		if (ctrl->async_resp_data == NULL) {
@@ -834,10 +833,20 @@ static int sip_svc_subsys_init(void)
 			return -ENOMEM;
 		}
 
+		ctrl->trans_idx_pool =
+			sip_svc_id_mgr_create(CONFIG_ARM_SIP_SVC_SUBSYS_MAX_TRANSACTION_ID_COUNT);
+		if (!ctrl->trans_idx_pool) {
+			sip_svc_id_mgr_delete(ctrl->client_id_pool);
+			sip_svc_id_map_delete(ctrl->trans_id_map);
+			k_free(ctrl->async_resp_data);
+			return -ENOMEM;
+		}
+
 		/* Alloc request msgq ring buffer */
 		msgq_buf = k_malloc(sizeof(struct sip_svc_request) *
 				    CONFIG_ARM_SIP_SVC_SUBSYS_MSGQ_DEPTH);
 		if (!msgq_buf) {
+			sip_svc_id_mgr_delete(ctrl->trans_idx_pool);
 			sip_svc_id_mgr_delete(ctrl->client_id_pool);
 			sip_svc_id_map_delete(ctrl->trans_id_map);
 			k_free(ctrl->async_resp_data);
@@ -846,6 +855,7 @@ static int sip_svc_subsys_init(void)
 
 		ctrl->clients = k_malloc(ctrl->num_clients * sizeof(struct sip_svc_client));
 		if (ctrl->clients == NULL) {
+			sip_svc_id_mgr_delete(ctrl->trans_idx_pool);
 			sip_svc_id_mgr_delete(ctrl->client_id_pool);
 			sip_svc_id_map_delete(ctrl->trans_id_map);
 			k_free(msgq_buf);
@@ -866,30 +876,9 @@ static int sip_svc_subsys_init(void)
 			client->token = SIP_SVC_ID_INVALID;
 			client->state = SIP_SVC_CLIENT_ST_INVALID;
 			client->active_trans_cnt = 0;
-
-			client->trans_idx_pool = sip_svc_id_mgr_create(
-				CONFIG_ARM_SIP_SVC_SUBSYS_MAX_TRANSACTION_ID_COUNT);
-			if (!client->trans_idx_pool) {
-				ret = -ENOMEM;
-				break;
-			}
 		}
 
-		if (ret != 0) {
-			sip_svc_id_mgr_delete(ctrl->client_id_pool);
-			sip_svc_id_map_delete(ctrl->trans_id_map);
-			k_free(msgq_buf);
-			k_free(ctrl->clients);
-			k_free(ctrl->async_resp_data);
-
-			for (uint32_t i = 0; i < ctrl->num_clients; i++) {
-				client = &ctrl->clients[i];
-				if (client->trans_idx_pool) {
-					sip_svc_id_mgr_delete(client->trans_idx_pool);
-				}
-			}
-			return ret;
-		}
+		k_sem_init(&ctrl->thread_sem, 0, 1);
 
 		/* Create and run the thread */
 		ctrl->tid = k_thread_create(
@@ -911,7 +900,7 @@ static int sip_svc_subsys_init(void)
 		ctrl->init = true;
 	}
 
-	LOG_INF("Completed %s", __func__);
+	LOG_DBG("Completed %s", __func__);
 	return 0;
 }
 

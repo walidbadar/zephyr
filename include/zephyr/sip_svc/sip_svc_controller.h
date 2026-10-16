@@ -45,8 +45,6 @@ struct sip_svc_client {
 	uint32_t active_trans_cnt;
 	/* Private data of each client , Provided during sip_svc_register() */
 	void *priv_data;
-	/* Transaction id pool for each client */
-	struct sip_svc_id_pool *trans_idx_pool;
 };
 
 /**
@@ -73,6 +71,8 @@ struct sip_svc_controller {
 	const struct device *dev;
 	/* Pointer to client id pool */
 	struct sip_svc_id_pool *client_id_pool;
+	/* Transaction id pool shared by all clients */
+	struct sip_svc_id_pool *trans_idx_pool;
 	/* Pointer to database for storing arguments from sip_svc_send() */
 	struct sip_svc_id_map *trans_id_map;
 	/* Pointer to client array */
@@ -81,6 +81,8 @@ struct sip_svc_controller {
 	uint8_t *async_resp_data;
 	/* Thread id of sip_svc thread */
 	k_tid_t tid;
+	/* Blocks the sip_svc thread until a new request is queued */
+	struct k_sem thread_sem;
 
 #if CONFIG_ARM_SIP_SVC_SUBSYS_SINGLY_OPEN
 	/* Atomic variable to restrict one client access */
