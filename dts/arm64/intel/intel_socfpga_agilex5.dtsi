@@ -89,6 +89,11 @@
 	sdm: sdm {
 		compatible = "altr,socfpga-sdm";
 		sip-svc = <&sip_smc>;
+
+		sdm_hwmon: hwmon {
+			compatible = "altr,socfpga-sdm-hwmon";
+			status = "disabled";
+		};
 	};
 
 	sdmmc: sdmmc@10808000 {

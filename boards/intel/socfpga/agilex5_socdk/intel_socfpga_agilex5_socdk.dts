@@ -20,6 +20,8 @@
 
 	aliases {
 		led0 = &led0;
+		volt-sensor0 = &sdm_hwmon;
+		die-temp0 = &sdm_hwmon;
 	};
 
 	leds {
@@ -64,6 +66,12 @@
 
 &sip_smc {
 	shared-memory = <&mbox_shm>;
+	status = "okay";
+};
+
+&sdm_hwmon {
+	status = "okay";
+	voltage-channel = <4>;
 };
 
 &uart0 {
