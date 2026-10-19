@@ -74,6 +74,10 @@
 	voltage-channel = <4>;
 };
 
+&sdm_rng {
+	status = "okay";
+};
+
 &uart0 {
 	current-speed = <115200>;
 	status = "okay";
