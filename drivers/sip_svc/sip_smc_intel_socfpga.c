@@ -8,6 +8,8 @@
  */
 
 #include <string.h>
+#include <zephyr/cache.h>
+#include <zephyr/sys/device_mmio.h>
 #include <zephyr/drivers/sip_svc/sip_svc_agilex_mailbox.h>
 #include <zephyr/drivers/sip_svc/sip_svc_agilex_smc.h>
 #include <zephyr/drivers/sip_svc/sip_svc_driver.h>
@@ -20,6 +22,21 @@ LOG_MODULE_REGISTER(intel_socfpga_agilex_sip_smc, CONFIG_ARM_SIP_SVC_DRIVER_LOG_
 #define DT_DRV_COMPAT intel_socfpga_agilex_sip_smc
 
 #define DT_SIP_SMC DT_COMPAT_GET_ANY_STATUS_OKAY(DT_DRV_COMPAT)
+
+#define SIP_SMC_MBOX_ATF_CLIENT_ID 0x1U
+
+#define DT_SIP_SMC_SHM_ADDR                                                                        \
+	COND_CODE_1(DT_NODE_HAS_PROP(DT_SIP_SMC, shared_memory),                                   \
+		    (DT_REG_ADDR(DT_PHANDLE(DT_SIP_SMC, shared_memory))), (0))
+#define DT_SIP_SMC_SHM_SIZE                                                                        \
+	COND_CODE_1(DT_NODE_HAS_PROP(DT_SIP_SMC, shared_memory),                                   \
+		    (DT_REG_SIZE(DT_PHANDLE(DT_SIP_SMC, shared_memory))), (0))
+
+/* Commands use the first half of the shared memory, responses the second */
+#define SIP_SMC_SHM_HALF (DT_SIP_SMC_SHM_SIZE / 2U)
+
+static mm_reg_t sip_smc_shm;
+static K_MUTEX_DEFINE(sip_smc_shm_lock);
 
 static bool intel_sip_smc_plat_func_id_valid(const struct device *dev, uint32_t command,
 					     uint32_t func_id)
@@ -66,9 +83,10 @@ static uint32_t intel_sip_smc_plat_format_trans_id(const struct device *dev, uin
 						   uint32_t trans_idx)
 {
 	ARG_UNUSED(dev);
+	ARG_UNUSED(client_idx);
 
-	/* Combine the transaction id and client id to get the job id*/
-	return (((client_idx & 0xF) << 4) | (trans_idx & 0xF));
+	/* EL3 only returns async mailbox responses tagged with its own client ID */
+	return (((SIP_SMC_MBOX_ATF_CLIENT_ID & 0xF) << 4) | (trans_idx & 0xF));
 }
 
 static uint32_t intel_sip_smc_plat_get_trans_idx(const struct device *dev, uint32_t trans_id)
@@ -144,11 +162,11 @@ static int intel_sip_smc_plat_async_res_res(const struct device *dev, struct arm
 		/* The final length should include both header and body */
 		*size = (SIP_SVC_MB_HEADER_GET_LENGTH(resp[0]) + 1) * 4;
 	} else {
-		LOG_INF("There is no valid polling response %ld", (long)res->a0);
+		LOG_DBG("There is no valid polling response %ld", (long)res->a0);
 		return -EINPROGRESS;
 	}
 
-	LOG_INF("Got a valid polling response");
+	LOG_DBG("Got a valid polling response");
 	return 0;
 }
 
@@ -172,39 +190,82 @@ static void intel_sip_secure_monitor_call(const struct device *dev, unsigned lon
 {
 	__ASSERT_NO_MSG(dev != NULL);
 	__ASSERT_NO_MSG(res != NULL);
-	uint64_t start, end;
 
-	LOG_DBG("Before %s call", DT_PROP(DT_SIP_SMC, method));
-	LOG_DBG("\tfunction_id       %08lx", function_id);
-	LOG_DBG("\targ0              %08lx", arg0);
-	LOG_DBG("\targ1              %08lx", arg1);
-	LOG_DBG("\targ2              %08lx", arg2);
-	LOG_DBG("\targ3              %08lx", arg3);
-	LOG_DBG("\targ4              %08lx", arg4);
-	LOG_DBG("\targ5              %08lx", arg5);
-	LOG_DBG("\targ6              %08lx", arg6);
+	bool mbox_cmd = (function_id == SMC_FUNC_ID_MAILBOX_SEND_COMMAND) && (arg1 != 0U);
+	bool mbox_resp = (function_id == SMC_FUNC_ID_MAILBOX_POLL_RESPONSE) && (arg1 != 0U);
+	bool use_shm = (DT_SIP_SMC_SHM_SIZE != 0U) && (mbox_cmd || mbox_resp);
+	void *buf = (void *)arg1;
+	uint64_t start, end;
+	uint32_t *resp = NULL;
+	size_t len = 0;
+
+	if (mbox_cmd) {
+		uint32_t header = *(const uint32_t *)buf;
+
+		LOG_DBG("Mailbox command 0x%03x, %u words, %lu bytes at %p%s",
+			SIP_SVC_MB_HEADER_GET_CMD(header), SIP_SVC_MB_HEADER_GET_LENGTH(header),
+			arg2, buf, use_shm ? " through shared memory" : "");
+	} else if (mbox_resp) {
+		LOG_DBG("Mailbox response poll, up to %lu bytes to %p", arg2, buf);
+	} else {
+		LOG_DBG("%s 0x%08lx: a1 0x%lx, a2 0x%lx, a3 0x%lx", DT_PROP(DT_SIP_SMC, method),
+			function_id, arg0, arg1, arg2);
+	}
+
+	if (use_shm) {
+		if (arg2 > SIP_SMC_SHM_HALF) {
+			LOG_ERR("Mailbox buffer size %lu exceeds shared memory size %u", arg2,
+				SIP_SMC_SHM_HALF);
+			res->a0 = SMC_STATUS_INVALID;
+			return;
+		}
+
+		k_mutex_lock(&sip_smc_shm_lock, K_FOREVER);
+
+		/* EL3 only accepts physical addresses */
+		if (mbox_cmd) {
+			memcpy((void *)sip_smc_shm, buf, arg2);
+			arg1 = DT_SIP_SMC_SHM_ADDR;
+		} else {
+			arg1 = DT_SIP_SMC_SHM_ADDR + SIP_SMC_SHM_HALF;
+		}
+	} else if (mbox_cmd) {
+		sys_cache_data_flush_range(buf, arg2);
+	}
 
 	start = k_cycle_get_64();
 	arm_smccc_smc(function_id, arg0, arg1, arg2, arg3, arg4, arg5, arg6, res);
 	end = k_cycle_get_64();
 
-	LOG_INF("Time taken for %08lx is %08lld ns", function_id,
-		k_cyc_to_ns_ceil64(end - start));
+	if (use_shm) {
+		if (mbox_resp && (((long)res->a0) <= SMC_STATUS_OKAY)) {
+			resp = (uint32_t *)(sip_smc_shm + SIP_SMC_SHM_HALF);
+			len = (SIP_SVC_MB_HEADER_GET_LENGTH(resp[0]) + 1U) * 4U;
 
-	LOG_DBG("After %s call", DT_PROP(DT_SIP_SMC, method));
-	LOG_DBG("\tres->a0           %08lx", res->a0);
-	LOG_DBG("\tres->a1           %08lx", res->a1);
-	LOG_DBG("\tres->a2           %08lx", res->a2);
-	LOG_DBG("\tres->a3           %08lx", res->a3);
-	LOG_DBG("\tres->a4           %08lx", res->a4);
-	LOG_DBG("\tres->a5           %08lx", res->a5);
-	LOG_DBG("\tres->a6           %08lx", res->a6);
-	LOG_DBG("\tres->a7           %08lx", res->a7);
+			memcpy(buf, resp, MIN(len, arg2));
+		}
+
+		k_mutex_unlock(&sip_smc_shm_lock);
+	} else if (mbox_resp) {
+		sys_cache_data_flush_and_invd_range(buf, arg2);
+	}
+
+	LOG_DBG("0x%08lx done in %lld ns: status %ld, a1 0x%lx, a2 0x%lx, a3 0x%lx", function_id,
+		k_cyc_to_ns_ceil64(end - start), (long)res->a0, res->a1, res->a2, res->a3);
+	if (resp != NULL) {
+		LOG_DBG("Mailbox response header 0x%08x, %zu bytes", resp[0], len);
+	}
 }
 
 static int arm_sip_smc_init(const struct device *dev)
 {
 	ARG_UNUSED(dev);
+
+	if (DT_SIP_SMC_SHM_SIZE != 0U) {
+		/* EL3 accesses the buffers in DRAM, not through this CPU's caches */
+		device_map(&sip_smc_shm, DT_SIP_SMC_SHM_ADDR, DT_SIP_SMC_SHM_SIZE,
+			   K_MEM_ARM_NORMAL_NC | K_MEM_PERM_RW);
+	}
 
 	LOG_INF("Supervisory call %s registered successfully", DT_PROP(DT_SIP_SMC, method));
 
@@ -222,11 +283,19 @@ static DEVICE_API(svc, api) = {
 	.sip_svc_plat_async_res_res = intel_sip_smc_plat_async_res_res,
 	.sip_svc_plat_free_async_memory = intel_sip_smc_plat_free_async_memory};
 
+/* EL3 reserves mailbox job ID 15 */
+BUILD_ASSERT(CONFIG_ARM_SIP_SVC_SUBSYS_MAX_TRANSACTION_ID_COUNT <= 15U,
+	     "Transaction IDs must leave mailbox job ID 15 to EL3");
+
 BUILD_ASSERT((DT_PROP(DT_SIP_SMC, zephyr_num_clients) != 0), "num-clients should not be zero");
 BUILD_ASSERT((CONFIG_ARM_SIP_SVC_EL3_MAX_ALLOWED_TRANSACTIONS > 0),
 	     "CONFIG_ARM_SIP_SVC_EL3_MAX_ALLOWED_TRANSACTIONS should be greater than 0");
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
+
+BUILD_ASSERT((DT_SIP_SMC_SHM_SIZE == 0) ||
+		     ((DT_SIP_SMC_SHM_SIZE / 2) >= CONFIG_ARM_SIP_SVC_EL3_MAILBOX_RESPONSE_SIZE),
+	     "shared-memory halves must fit CONFIG_ARM_SIP_SVC_EL3_MAILBOX_RESPONSE_SIZE");
 
 SIP_SVC_CONTROLLER_DEFINE(0, DT_PROP(DT_SIP_SMC, method), DEVICE_DT_GET(DT_SIP_SMC),
 			  DT_PROP(DT_SIP_SMC, zephyr_num_clients),
