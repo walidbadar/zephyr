@@ -16,6 +16,8 @@
 		zephyr,console = &uart0;
 		zephyr,shell-uart = &uart0;
 		zephyr,sram = &mem0;
+		zephyr,fpga = &fpga0;
+		zephyr,fpga-bitstream-partition = &fpga_slot0_partition;
 	};
 
 	aliases {
@@ -51,6 +53,38 @@
 
 &gpio1 {
 	status = "okay";
+};
+
+&qspi {
+	status = "okay";
+
+	mt25qu02g@0 {
+		compatible = "micron,mt25qu02g";
+		reg = <0>;
+		size = <DT_SIZE_M(256*8)>; /* in bits */
+		status = "okay";
+	};
+
+	/*
+	 * Offsets inside the 256 MiB flash, as the Programming File Generator
+	 * places the raw files in the JIC. The flash device is the controller,
+	 * so the partitions are its children.
+	 */
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		fip_partition: partition@3c00000 {
+			label = "fip";
+			reg = <0x03c00000 DT_SIZE_M(8)>;
+		};
+
+		fpga_slot0_partition: partition@4400000 {
+			label = "fpga-slot0";
+			reg = <0x04400000 DT_SIZE_M(8)>;
+		};
+	};
 };
 
 &sdmmc {

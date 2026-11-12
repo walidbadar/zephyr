@@ -187,6 +187,20 @@
 	};
 
 	/* cadence Nand Flash controller*/
+	qspi: qspi@108d2000 {
+		compatible = "cdns,qspi-nor";
+		reg = <0x108d2000 0x1000>,
+		      <0x10900000 0x100000>;
+		#address-cells = <0x1>;
+		#size-cells = <0x0>;
+		reg-names = "qspi_reg", "qspi_data";
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SPI 3 IRQ_TYPE_LEVEL
+			      IRQ_DEFAULT_PRIORITY>;
+		clock-frequency = <400000000>;
+		status = "disabled";
+	};
+
 	nand: nand@10b80000 {
 		compatible = "cdns,nand";
 		reg = <0x10b80000 0x10000>,
