@@ -60,6 +60,10 @@
 		};
 	};
 
+	fake_fpga: fake-fpga {
+		compatible = "zephyr,fake-fpga";
+	};
+
 	fpga0: bridges {
 		compatible = "altr,socfpga-agilex-bridge";
 		status = "okay";

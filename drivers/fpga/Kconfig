@@ -29,11 +29,44 @@ config FPGA_SHELL
 # zephyr-keep-sorted-start
 source "drivers/fpga/Kconfig.altera_agilex_bridge"
 source "drivers/fpga/Kconfig.eos_s3"
+source "drivers/fpga/Kconfig.fake"
 source "drivers/fpga/Kconfig.ice40"
 source "drivers/fpga/Kconfig.mpfs"
 source "drivers/fpga/Kconfig.slg471x5"
 source "drivers/fpga/Kconfig.slg47910"
 source "drivers/fpga/Kconfig.zynqmp"
 # zephyr-keep-sorted-stop
+
+# The drivers above set their defaults with configdefault
+config FPGA_LOAD_STREAM
+	bool
+	help
+	  Selected by drivers whose fpga_load() also accepts a bitstream as a
+	  stream of calls carrying FPGA_LOAD_STREAM_SIZE bytes each.
+
+if FPGA_LOAD_STREAM
+
+config FPGA_LOAD_BUFFER_ALIGNMENT
+	int
+	default 4
+	help
+	  Alignment in bytes the driver needs for a buffer passed to
+	  fpga_load(), for example the cache line when the buffer is read by
+	  DMA.
+
+config FPGA_LOAD_STREAM_SIZE
+	int "Bitstream stream buffer size"
+	default 65536
+	range 4096 16777216
+	help
+	  Size in bytes of the buffer a bitstream is streamed through, so that
+	  it does not have to be held in memory as a whole. A fpga_load()
+	  call with exactly this many bytes starts or continues a stream and
+	  is followed by further calls; a call with fewer bytes, which can be
+	  zero, ends it. A single call with any other size is a whole
+	  bitstream. Must be a multiple of 4.
+
+endif # FPGA_LOAD_STREAM
+
 
 endif # FPGA
