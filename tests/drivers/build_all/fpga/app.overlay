@@ -66,7 +66,13 @@
 
 	fpga0: bridges {
 		compatible = "altr,socfpga-agilex-bridge";
+		firmware = <&sdm>;
 		status = "okay";
+	};
+
+	sdm: sdm {
+		compatible = "altr,socfpga-sdm";
+		sip-svc = <&sip_smc>;
 	};
 
 	sip_smc: smc {

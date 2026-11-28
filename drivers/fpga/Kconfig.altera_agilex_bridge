@@ -5,6 +5,38 @@
 
 config ALTERA_AGILEX_BRIDGE_FPGA
 	bool "ALTERA fpga driver"
-	depends on ARM_SIP_SVC_SUBSYS
+	default y
+	depends on ALTERA_SOCFPGA_SDM
+	select FPGA_LOAD_STREAM
+	select DEVICE_DEINIT_SUPPORT
 	help
 	  Enable ALTERA FPGA driver.
+
+if ALTERA_AGILEX_BRIDGE_FPGA
+
+# The SDM reads a bitstream buffer from DRAM, so it is cleaned from the data
+# cache by line and must be at least 16-byte aligned
+configdefault FPGA_LOAD_BUFFER_ALIGNMENT
+	default DCACHE_LINE_SIZE if DCACHE && DCACHE_LINE_SIZE > 16
+	default 16
+
+configdefault FPGA_LOAD_STREAM_SIZE
+	default 524288
+
+config ALTERA_AGILEX_DRAM_BASE
+	hex "DRAM base address as seen by the SDM"
+	default 0x80000000 if SOC_SERIES_AGILEX5
+	default 0x0
+	help
+	  Physical address the SDM sees as address 0 when it reads a bitstream
+	  from DRAM. RECONFIG_DATA carries the bitstream address as a 32-bit
+	  offset from this base.
+
+	  On the Agilex 5 the offset exists because BL31 programs the SDM
+	  back-end address remap registers (SDM_BE_ARADDR_REMAP and
+	  SDM_BE_AWADDR_REMAP) to the DRAM base in intel_smmu_hps_remapper_init()
+	  and subtracts the base on its own FPGA_CONFIG_WRITE path. A BL31 that
+	  bypasses the remapper leaves the SDM with absolute addresses; set 0
+	  then.
+
+endif # ALTERA_AGILEX_BRIDGE_FPGA
