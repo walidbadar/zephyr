@@ -74,6 +74,11 @@
 		status = "disabled";
 	};
 
+	sdm: sdm {
+		compatible = "altr,socfpga-sdm";
+		sip-svc = <&sip_smc>;
+	};
+
 	sdmmc: sdmmc@10808000 {
 		compatible = "cdns,sdhc";
 		reg = <0x10808000 0x1000>,
