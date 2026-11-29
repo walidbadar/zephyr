@@ -1,0 +1,16 @@
+/*
+ * Copyright (c) 2026, Altera Corporation.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	chosen {
+		zephyr,fpga = &fake_fpga;
+		/* The MCUboot image holding the bitstream goes into the secondary slot */
+		zephyr,fpga-bitstream-partition = &slot1_partition;
+	};
+
+	fake_fpga: fake-fpga {
+		compatible = "zephyr,fake-fpga";
+	};
+};

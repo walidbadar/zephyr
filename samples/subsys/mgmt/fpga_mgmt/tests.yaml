@@ -1,0 +1,24 @@
+sample:
+  name: FPGA bitstream management
+  description: Load an FPGA bitstream from a flash partition at boot
+common:
+  tags:
+    - fpga
+    - mgmt
+tests:
+  sample.mgmt.fpga_mgmt:
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "Bad magic or sizes"
+        - "no bitstream loaded at boot"
+  sample.mgmt.fpga_mgmt.agilex5:
+    platform_allow:
+      - intel_socfpga_agilex5_socdk
+    build_only: true
