@@ -51,4 +51,11 @@ config FLASH_CDNS_CDMA_BLOCK_COUNT
 	help
 	  Configure the block count for a single transfer in the CDMA Mode
 
+config HEAP_MEM_POOL_ADD_SIZE_FLASH_CDNS_NAND
+	int
+	default 36864
+	help
+	  System heap reserved for the CDMA descriptors and the bounce buffer
+	  of an unaligned read, which holds up to two pages of up to 16 KiB.
+
 endif # FLASH_CDNS_NAND
