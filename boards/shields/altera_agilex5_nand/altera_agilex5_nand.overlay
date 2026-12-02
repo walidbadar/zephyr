@@ -1,0 +1,67 @@
+/*
+ * SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * NAND board for the HPS: an 8-bit raw NAND on the HPS I/O pins of the SD
+ * card, and the HPS LEDs on GPIO0 pins 6 and 7.
+ */
+
+/ {
+	chosen {
+		/* MCUboot image slots, not memory mapped */
+		zephyr,flash = &nand;
+		zephyr,flash-controller = &nand;
+		zephyr,uart-mcumgr = &uart0;
+	};
+
+	aliases {
+		led0 = &led0;
+		led1 = &led1;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led0: led0 {
+			gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+		};
+
+		led1: led1 {
+			gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+		};
+	};
+};
+
+&nand {
+	status = "okay";
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* TF-A FIP */
+		boot_partition: partition@200000 {
+			label = "nand-fip";
+			reg = <0x00200000 DT_SIZE_M(8)>;
+		};
+
+		/* MCUboot image slots */
+		slot0_partition: partition@b00000 {
+			label = "image-0";
+			reg = <0x00b00000 DT_SIZE_M(8)>;
+		};
+
+		slot1_partition: partition@1300000 {
+			label = "image-1";
+			reg = <0x01300000 DT_SIZE_M(8)>;
+		};
+
+		storage_partition: partition@1b00000 {
+			label = "storage";
+			reg = <0x01b00000 0xfe500000>;
+		};
+	};
+};
