@@ -3,8 +3,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * AES of the FPGA Crypto Service (FCS) of the Altera SoC FPGA Secure Device
- * Manager (SDM), reached through the SDM mailbox.
+ * AES and SHA-2 of the FPGA Crypto Service (FCS) of the Altera SoC FPGA
+ * Secure Device Manager (SDM), reached through the SDM mailbox.
  */
 
 #define DT_DRV_COMPAT altr_socfpga_sdm_fcs
@@ -57,9 +57,29 @@ BUILD_ASSERT(CONFIG_CRYPTO_INIT_PRIORITY > CONFIG_ALTERA_SOCFPGA_SDM_INIT_PRIORI
 
 #define FCS_BUF_ALIGN 64U
 
+/* SHA parameters: operation and digest size */
+#define FCS_SHA_OP_MASK    GENMASK(3, 0)
+#define FCS_SHA_SIZE_MASK  GENMASK(11, 8)
+#define FCS_SHA_OP_DIGEST  1U
+#define FCS_SHA_SIZE_256   0U
+#define FCS_SHA_SIZE_384   1U
+#define FCS_SHA_SIZE_512   2U
+#define FCS_SHA_PARAM_SIZE sizeof(uint32_t)
+
+/* Session, context, header, key ID, parameters and source */
+#define FCS_SHA_REQ_MAX_WORDS 7U
+#define FCS_SHA_MAX_DIGEST    64U
+/* Three words, then the digest */
+#define FCS_SHA_RESP_WORDS    (3U + (FCS_SHA_MAX_DIGEST / sizeof(uint32_t)))
+
+/* The SDM hashes data in multiples of 8 bytes, at least 8 */
+#define FCS_SHA_DATA_ALIGN 8U
+
 #define FCS_CIPHER_CAPS                                                                            \
 	(CAP_OPAQUE_KEY_HNDL | CAP_INPLACE_OPS | CAP_SEPARATE_IO_BUFS | CAP_SYNC_OPS |             \
 	 CAP_NO_IV_PREFIX)
+
+#define FCS_HASH_CAPS (CAP_SEPARATE_IO_BUFS | CAP_SYNC_OPS)
 
 BUILD_ASSERT((CONFIG_CRYPTO_ALTERA_FCS_BUF_SIZE % FCS_BUF_ALIGN) == 0U,
 	     "FCS buffer size must be a multiple of 64 bytes");
@@ -72,6 +92,16 @@ struct fcs_session {
 	uint32_t ctr_len;
 };
 
+struct fcs_hash_session {
+	bool in_use;
+	bool started;
+	uint32_t size_code;
+	size_t digest_len;
+	/* Data held back so that the last request carries some */
+	uint8_t hold[2U * FCS_SHA_DATA_ALIGN];
+	size_t hold_len;
+};
+
 struct fcs_config {
 	const struct device *sdm;
 };
@@ -80,6 +110,7 @@ struct fcs_data {
 	struct k_mutex lock;
 	uint32_t session_id;
 	struct fcs_session sessions[CONFIG_CRYPTO_ALTERA_FCS_MAX_SESSION];
+	struct fcs_hash_session hash_sessions[CONFIG_CRYPTO_ALTERA_FCS_MAX_SESSION];
 	/* The SDM reads and writes these by physical address */
 	uint8_t in[CONFIG_CRYPTO_ALTERA_FCS_BUF_SIZE] __aligned(FCS_BUF_ALIGN);
 	uint8_t out[CONFIG_CRYPTO_ALTERA_FCS_BUF_SIZE] __aligned(FCS_BUF_ALIGN);
@@ -287,6 +318,121 @@ static int fcs_ctr_op(struct cipher_ctx *ctx, struct cipher_pkt *pkt, uint8_t *i
 	return ret;
 }
 
+/* Hash sessions take the context IDs that follow those of the cipher sessions */
+static uint32_t fcs_hash_context_id(const struct fcs_data *data, const struct fcs_hash_session *s)
+{
+	return (uint32_t)(s - data->hash_sessions) + ARRAY_SIZE(data->sessions) + 1U;
+}
+
+/* Copy from the held back data followed by the data of the packet */
+static void fcs_hash_copy(const struct fcs_hash_session *s, const struct hash_pkt *pkt, size_t pos,
+			  uint8_t *dst, size_t len)
+{
+	size_t n = 0U;
+
+	if (pos < s->hold_len) {
+		n = MIN(len, s->hold_len - pos);
+		memcpy(dst, &s->hold[pos], n);
+	}
+
+	if (n < len) {
+		memcpy(&dst[n], &pkt->in_buf[pos + n - s->hold_len], len - n);
+	}
+}
+
+static int fcs_hash_op(struct hash_ctx *ctx, struct hash_pkt *pkt, bool finish)
+{
+	const struct device *dev = ctx->device;
+	const struct fcs_config *config = dev->config;
+	struct fcs_data *data = dev->data;
+	struct fcs_hash_session *s = ctx->drv_sessn_state;
+	uint32_t req[FCS_SHA_REQ_MAX_WORDS];
+	uint32_t resp[FCS_SHA_RESP_WORDS];
+	uint8_t hold[sizeof(s->hold)];
+	size_t total = s->hold_len + pkt->in_len;
+	size_t words = s->digest_len / sizeof(uint32_t);
+	size_t resp_len = 0U;
+	size_t keep = 0U;
+	size_t done = 0U;
+	size_t send;
+	int ret = 0;
+
+	if (finish) {
+		if ((total < FCS_SHA_DATA_ALIGN) || ((total % FCS_SHA_DATA_ALIGN) != 0U)) {
+			LOG_ERR("Unsupported data length %zu", total);
+			ret = -EINVAL;
+		}
+	} else {
+		keep = MIN(total, (total % FCS_SHA_DATA_ALIGN) + FCS_SHA_DATA_ALIGN);
+	}
+	send = (ret == 0) ? (total - keep) : 0U;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+
+	while (done < send) {
+		size_t chunk = MIN(send - done, sizeof(data->in));
+		bool last = finish && ((done + chunk) == send);
+		uint32_t flags = (s->started ? 0U : FCS_CS_FLAG_INIT) |
+				 (last ? FCS_CS_FLAG_FINALIZE : FCS_CS_FLAG_UPDATE);
+		size_t n = 0U;
+
+		fcs_hash_copy(s, pkt, done, data->in, chunk);
+		sys_cache_data_flush_range(data->in, chunk);
+
+		req[n++] = data->session_id;
+		req[n++] = fcs_hash_context_id(data, s);
+		req[n++] = FIELD_PREP(FCS_CS_FLAGS_MASK, flags) |
+			   FIELD_PREP(FCS_CS_SIZE_MASK, s->started ? 0U : FCS_SHA_PARAM_SIZE);
+		if (!s->started) {
+			/* A plain digest takes no key */
+			req[n++] = 0U;
+			req[n++] = FIELD_PREP(FCS_SHA_OP_MASK, FCS_SHA_OP_DIGEST) |
+				   FIELD_PREP(FCS_SHA_SIZE_MASK, s->size_code);
+		}
+		req[n++] = (uint32_t)(uintptr_t)data->in;
+		req[n++] = chunk;
+
+		resp_len = ARRAY_SIZE(resp);
+		ret = fcs_send(config->sdm, ALTERA_SDM_CMD_FCS_GET_DIGEST_REQ, req, n, resp,
+			       &resp_len);
+		if (ret != 0) {
+			LOG_ERR("Digest request failed (%d)", ret);
+			break;
+		}
+
+		s->started = true;
+		done += chunk;
+	}
+
+	memset(data->in, 0, sizeof(data->in));
+
+	k_mutex_unlock(&data->lock);
+
+	if ((ret == 0) && finish) {
+		/* The digest is the tail of the response */
+		if ((resp_len < words) || (resp_len > ARRAY_SIZE(resp))) {
+			LOG_ERR("Unexpected digest response length %zu", resp_len);
+			ret = -EIO;
+		} else {
+			memcpy(pkt->out_buf, &resp[resp_len - words], s->digest_len);
+		}
+	}
+
+	if ((ret == 0) && !finish) {
+		fcs_hash_copy(s, pkt, send, hold, keep);
+		memcpy(s->hold, hold, keep);
+		s->hold_len = keep;
+	} else {
+		s->started = false;
+		s->hold_len = 0U;
+		memset(s->hold, 0, sizeof(s->hold));
+	}
+
+	memset(hold, 0, sizeof(hold));
+
+	return ret;
+}
+
 static int fcs_query_hw_caps(const struct device *dev)
 {
 	ARG_UNUSED(dev);
@@ -377,10 +523,81 @@ static int fcs_cipher_free_session(const struct device *dev, struct cipher_ctx *
 	return 0;
 }
 
+static int fcs_hash_begin_session(const struct device *dev, struct hash_ctx *ctx,
+				  enum hash_algo algo)
+{
+	struct fcs_data *data = dev->data;
+	struct fcs_hash_session *s = NULL;
+	uint32_t size_code;
+	size_t digest_len;
+
+	switch (algo) {
+	case CRYPTO_HASH_ALGO_SHA256:
+		size_code = FCS_SHA_SIZE_256;
+		digest_len = 32U;
+		break;
+	case CRYPTO_HASH_ALGO_SHA384:
+		size_code = FCS_SHA_SIZE_384;
+		digest_len = 48U;
+		break;
+	case CRYPTO_HASH_ALGO_SHA512:
+		size_code = FCS_SHA_SIZE_512;
+		digest_len = 64U;
+		break;
+	default:
+		LOG_ERR("Unsupported algorithm %d", algo);
+		return -ENOTSUP;
+	}
+
+	if ((ctx->flags & ~FCS_HASH_CAPS) != 0U) {
+		LOG_ERR("Unsupported flags 0x%x", ctx->flags);
+		return -ENOTSUP;
+	}
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	for (size_t i = 0U; i < ARRAY_SIZE(data->hash_sessions); i++) {
+		if (!data->hash_sessions[i].in_use) {
+			s = &data->hash_sessions[i];
+			s->in_use = true;
+			break;
+		}
+	}
+	k_mutex_unlock(&data->lock);
+
+	if (s == NULL) {
+		LOG_ERR("No free session");
+		return -ENOSPC;
+	}
+
+	s->size_code = size_code;
+	s->digest_len = digest_len;
+
+	ctx->drv_sessn_state = s;
+	ctx->hash_hndlr = fcs_hash_op;
+
+	return 0;
+}
+
+static int fcs_hash_free_session(const struct device *dev, struct hash_ctx *ctx)
+{
+	struct fcs_data *data = dev->data;
+	struct fcs_hash_session *s = ctx->drv_sessn_state;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	memset(s, 0, sizeof(*s));
+	k_mutex_unlock(&data->lock);
+
+	ctx->drv_sessn_state = NULL;
+
+	return 0;
+}
+
 static DEVICE_API(crypto, fcs_api) = {
 	.query_hw_caps = fcs_query_hw_caps,
 	.cipher_begin_session = fcs_cipher_begin_session,
 	.cipher_free_session = fcs_cipher_free_session,
+	.hash_begin_session = fcs_hash_begin_session,
+	.hash_free_session = fcs_hash_free_session,
 };
 
 static int fcs_init(const struct device *dev)

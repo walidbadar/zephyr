@@ -2,25 +2,27 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config CRYPTO_ALTERA_FCS
-	bool "Altera SoC FPGA FCS AES driver"
+	bool "Altera SoC FPGA FCS crypto driver"
 	default y
 	depends on DT_HAS_ALTR_SOCFPGA_SDM_FCS_ENABLED
 	depends on ALTERA_SOCFPGA_SDM
 	select CACHE_MANAGEMENT if DCACHE
 	help
-	  Enable the AES ECB, CBC and CTR driver for the FPGA Crypto Service
-	  (FCS) of the Secure Device Manager (SDM) of Altera SoC FPGAs, reached
-	  through the SDM mailbox. Cipher sessions reference keys already in
-	  the SDM by key ID.
+	  Enable the AES ECB, CBC and CTR and the SHA-256, SHA-384 and SHA-512
+	  driver for the FPGA Crypto Service (FCS) of the Secure Device Manager
+	  (SDM) of Altera SoC FPGAs, reached through the SDM mailbox. Cipher
+	  sessions reference keys already in the SDM by key ID. The SDM hashes
+	  whole multiples of 8 bytes only.
 
 if CRYPTO_ALTERA_FCS
 
 config CRYPTO_ALTERA_FCS_MAX_SESSION
-	int "Maximum number of FCS cipher sessions"
+	int "Maximum number of FCS sessions"
 	default 2
 	range 1 255
 	help
-	  Number of cipher sessions the driver can hold at the same time.
+	  Number of cipher sessions, and of hash sessions, the driver can
+	  hold at the same time.
 
 config CRYPTO_ALTERA_FCS_BUF_SIZE
 	int "FCS data buffer size in bytes"
