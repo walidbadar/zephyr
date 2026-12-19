@@ -17,6 +17,8 @@ LOG_MODULE_REGISTER(co5300, CONFIG_DISPLAY_LOG_LEVEL);
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/drivers/gpio.h>
 
+#include "display_cmd_table.h"
+
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(mipi_dsi)
 #include <zephyr/drivers/mipi_dsi.h>
 #include <zephyr/drivers/mipi_dsi/mipi_dsi_mcux_2l.h>
@@ -45,11 +47,35 @@ LOG_MODULE_REGISTER(co5300, CONFIG_DISPLAY_LOG_LEVEL);
 
 #define CO5300_DELAY_MS 150
 
-typedef int (*co5300_cmd_write_fn)(const struct device *dev, uint8_t cmd, const void *tx_buf,
-				   uint32_t tx_len);
 typedef int (*co5300_display_write_fn)(const struct device *dev,
 				       const struct display_buffer_descriptor *desc,
 				       const void *buf);
+
+#if DT_ANY_INST_ON_BUS_STATUS_OKAY(mipi_dsi)
+static const struct display_cmd co5300_mipi_dsi_init_cmds[] = {
+	DISPLAY_CMD(CO5300_PAGESET, 0, 0x20),
+	DISPLAY_CMD(CO5300_PASSWORD_BYTE1, 0, 0x5A),
+	DISPLAY_CMD(CO5300_PASSWORD_BYTE2, 0, 0x59),
+	DISPLAY_CMD(CO5300_PAGESET, 0, 0x40),
+	DISPLAY_CMD(0x96, 0, 0x00),
+	DISPLAY_CMD(0xC9, 0, 0x00),
+	DISPLAY_CMD(CO5300_PAGESET, 0, 0x00),
+};
+#endif /* DT_ANY_INST_ON_BUS_STATUS_OKAY(mipi_dsi) */
+
+#if DT_ANY_INST_ON_BUS_STATUS_OKAY(mspi) || \
+	DT_ANY_INST_ON_BUS_STATUS_OKAY(spi)
+static const struct display_cmd co5300_spi_init_cmds[] = {
+	DISPLAY_CMD(CO5300_SPI_MODE, 0, 0x80),
+};
+#endif /* DT_ANY_INST_ON_BUS_STATUS_OKAY(mspi) */
+
+static const struct display_cmd co5300_init_cmds[] = {
+	DISPLAY_CMD_NO_PARAM(MIPI_DCS_SET_TEAR_ON, 0),
+	DISPLAY_CMD(MIPI_DCS_WRITE_CONTROL_DISPLAY, 0, 0x20),
+	DISPLAY_CMD(MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0, UINT8_MAX),
+	DISPLAY_CMD(CO5300_WRITE_HBM_DISPLAY_BRIGHTNESS, 0, UINT8_MAX),
+};
 
 struct co5300_config {
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(mipi_dsi)
@@ -63,7 +89,7 @@ struct co5300_config {
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(spi)
 	struct spi_dt_spec spi_bus;
 #endif
-	co5300_cmd_write_fn cmd_write;
+	display_cmd_write_fn cmd_write;
 	co5300_display_write_fn display_write;
 	const struct gpio_dt_spec reset_gpios;
 	const struct gpio_dt_spec tear_effect_gpios;
@@ -111,7 +137,7 @@ static int co5300_set_window(const struct device *dev, const uint16_t x, const u
 
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(mipi_dsi)
 static int co5300_mipi_dsi_cmd_write(const struct device *dev, uint8_t cmd, const void *tx_buf,
-				     uint32_t tx_len)
+				     size_t tx_len)
 {
 	const struct co5300_config *config = dev->config;
 
@@ -168,7 +194,7 @@ static int co5300_mipi_dsi_display_write(const struct device *dev,
 
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(mspi)
 static int co5300_mspi_cmd_write(const struct device *dev, uint8_t cmd, const void *tx_buf,
-				 uint32_t tx_len)
+				 size_t tx_len)
 {
 	const struct co5300_config *config = dev->config;
 	struct co5300_data *data = dev->data;
@@ -190,7 +216,7 @@ static int co5300_mspi_display_write(const struct device *dev,
 
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(spi)
 static int co5300_spi_cmd_write(const struct device *dev, uint8_t cmd,
-				const void *tx_buf, uint32_t tx_len)
+				const void *tx_buf, size_t tx_len)
 {
 	const struct co5300_config *config = dev->config;
 	struct spi_buf tx_data[3];
@@ -459,46 +485,11 @@ static int co5300_configure_panel(const struct device *dev)
 {
 	const struct co5300_config *config = dev->config;
 	struct co5300_data *data = dev->data;
-	uint8_t cmd;
 	int ret = 0;
 
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(mipi_dsi)
-	cmd = 0x20;
-	ret = config->cmd_write(dev, CO5300_PAGESET, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	cmd = 0x5A;
-	ret = config->cmd_write(dev, CO5300_PASSWORD_BYTE1, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	cmd = 0x59;
-	ret = config->cmd_write(dev, CO5300_PASSWORD_BYTE2, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	cmd = 0x40;
-	ret = config->cmd_write(dev, CO5300_PAGESET, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	cmd = 0;
-	ret = config->cmd_write(dev, 0x96, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	ret = config->cmd_write(dev, 0xC9, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	ret = config->cmd_write(dev, CO5300_PAGESET, &cmd, sizeof(cmd));
+	ret = display_cmd_table_write(dev, config->cmd_write, co5300_mipi_dsi_init_cmds,
+				      ARRAY_SIZE(co5300_mipi_dsi_init_cmds));
 	if (ret < 0) {
 		return ret;
 	}
@@ -506,8 +497,8 @@ static int co5300_configure_panel(const struct device *dev)
 
 #if DT_ANY_INST_ON_BUS_STATUS_OKAY(mspi) || \
 	DT_ANY_INST_ON_BUS_STATUS_OKAY(spi)
-	cmd = 0x80;
-	ret = config->cmd_write(dev, CO5300_SPI_MODE, &cmd, sizeof(cmd));
+	ret = display_cmd_table_write(dev, config->cmd_write, co5300_spi_init_cmds,
+				      ARRAY_SIZE(co5300_spi_init_cmds));
 	if (ret < 0) {
 		return ret;
 	}
@@ -519,25 +510,8 @@ static int co5300_configure_panel(const struct device *dev)
 		return ret;
 	}
 
-	ret = config->cmd_write(dev, MIPI_DCS_SET_TEAR_ON, NULL, 0);
-	if (ret < 0) {
-		return ret;
-	}
-
-	cmd = 0x20;
-	ret = config->cmd_write(dev, MIPI_DCS_WRITE_CONTROL_DISPLAY, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	cmd = UINT8_MAX;
-	ret = config->cmd_write(dev, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, &cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
-	}
-
-	cmd = UINT8_MAX;
-	ret = config->cmd_write(dev, CO5300_WRITE_HBM_DISPLAY_BRIGHTNESS, &cmd, sizeof(cmd));
+	ret = display_cmd_table_write(dev, config->cmd_write, co5300_init_cmds,
+				      ARRAY_SIZE(co5300_init_cmds));
 	if (ret < 0) {
 		return ret;
 	}
