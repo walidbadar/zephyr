@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  libraries.percpu_counter:
+    integration_platforms:
+      - native_sim
+      - qemu_x86_64
+    tags:
+      - percpu_counter
+      - smp
