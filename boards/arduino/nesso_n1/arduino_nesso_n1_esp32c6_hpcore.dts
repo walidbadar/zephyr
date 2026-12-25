@@ -94,11 +94,12 @@
 			height = <135>;
 			x-offset = <40>;
 			y-offset = <52>;
+			display-inversion;
 			vcom = <0x20>;
 			gctrl = <0x35>;
 			vrhs = <0x0b>;
 			vdvs = <0x20>;
-			mdac = <0xa0>;
+			rotation = <270>;
 			gamma = <0x01>;
 			pixel-format = "rgb565";
 			lcm = <0x2c>;

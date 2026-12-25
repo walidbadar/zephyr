@@ -161,9 +161,10 @@
 		height = <240>;
 		x-offset = <0>;
 		y-offset = <0>;
+		display-inversion;
 		vcom = <0x20>;
 		gctrl = <0x35>;
-		mdac = <0x60>; /* RGB order, swap XY, mirror X */
+		rotation = <90>;
 		lcm = <0x2c>;
 		pixel-format = "rgb565";
 		gamma = <0x01>;

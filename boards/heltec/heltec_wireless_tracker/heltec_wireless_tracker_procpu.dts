@@ -81,10 +81,11 @@
 			mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
 			width = <160>;
 			height = <80>;
-			inversion-on;
+			display-inversion;
 			x-offset = <1>;
 			y-offset = <26>;
-			madctl = <0xa8>;
+			rotation = <270>;
+			red-blue-swap;
 			colmod = <0x05>;
 			invctr = <7>;
 			vmctr1 = <0x0e>;

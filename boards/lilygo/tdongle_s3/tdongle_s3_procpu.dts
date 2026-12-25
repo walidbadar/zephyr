@@ -67,9 +67,12 @@
 			mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
 			width = <160>;
 			height = <80>;
-			inversion-on;
+			display-inversion;
 			rgb-is-inverted;
-			madctl = <0xbe>;
+			rotation = <270>;
+			red-blue-swap;
+			bottom-top-refresh;
+			right-left-refresh;
 			x-offset = <1>;
 			y-offset = <26>;
 			gamctrp1 = [02 1c 07 12 37 32 29 2d 29 25 2b 39 00 01 03 10];
