@@ -17,6 +17,7 @@ endif()
 # zephyr-keep-sorted-start
 zephyr_sources_ifdef(CONFIG_MIPI_DBI_BFLB mipi_dbi_bflb.c)
 zephyr_sources_ifdef(CONFIG_MIPI_DBI_BITBANG mipi_dbi_bitbang.c)
+zephyr_sources_ifdef(CONFIG_MIPI_DBI_EMUL mipi_dbi_emul.c)
 zephyr_sources_ifdef(CONFIG_MIPI_DBI_ESP32 mipi_dbi_esp32.c)
 zephyr_sources_ifdef(CONFIG_MIPI_DBI_NXP_DCIF mipi_dbi_nxp_dcif.c)
 zephyr_sources_ifdef(CONFIG_MIPI_DBI_NXP_DCNANO_LCDIF mipi_dbi_nxp_dcnano_lcdif.c)
@@ -28,3 +29,7 @@ zephyr_sources_ifdef(CONFIG_MIPI_DBI_SMARTBOND mipi_dbi_smartbond.c)
 zephyr_sources_ifdef(CONFIG_MIPI_DBI_SPI mipi_dbi_spi.c)
 zephyr_sources_ifdef(CONFIG_MIPI_DBI_STM32_FMC mipi_dbi_stm32_fmc.c)
 # zephyr-keep-sorted-stop
+
+if(CONFIG_MIPI_DBI_EMUL)
+  target_sources(native_simulator INTERFACE mipi_dbi_emul_bottom.c)
+endif()

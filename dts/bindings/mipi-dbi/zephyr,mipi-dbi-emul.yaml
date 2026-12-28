@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 Muhammad Waleed Badar
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Emulated MIPI DBI panel.
+
+  MIPI DBI controller that also emulates the display controller behind it,
+  one with the MIPI DCS command set such as the ILI9xxx or ST77xx. The
+  display node is a child of this node. The screen is shown in an SDL window
+  in its own orientation.
+
+compatible: "zephyr,mipi-dbi-emul"
+
+include: mipi-dbi-controller.yaml
+
+properties:
+  title:
+    type: string
+    description: Name of the SDL window.
+
+  width:
+    type: int
+    required: true
+    description: Width of the screen in pixels.
+
+  height:
+    type: int
+    required: true
+    description: Height of the screen in pixels.
+
+  ram-width:
+    type: int
+    required: true
+    description: Columns of the controller memory.
+
+  ram-height:
+    type: int
+    required: true
+    description: Rows of the controller memory.
+
+  x-gap:
+    type: int
+    default: 0
+    description: |
+      First column of the controller memory wired to the screen. The screen
+      starts at the first column by default.
+
+  y-gap:
+    type: int
+    default: 0
+    description: |
+      First row of the controller memory wired to the screen. The screen starts
+      at the first row by default.
+
+  bgr-panel:
+    type: boolean
+    description: The screen needs the BGR bit of the address mode set.
+
+  inverted-panel:
+    type: boolean
+    description: The screen needs the display inversion on.
+
+  lsb-first:
+    type: boolean
+    description: 16 bit pixels arrive least significant byte first.
+
+  no-reset-pin:
+    type: boolean
+    description: The reset pin is not connected.
+
+examples:
+  - |
+    /* 135x240 ST7789V panel turned by 270 degrees on native_sim */
+    #include <zephyr/dt-bindings/mipi_dbi/mipi_dbi.h>
+
+    / {
+            chosen {
+                    zephyr,display = &st7789v;
+                    zephyr,touch = &input_sdl_touch;
+            };
+
+            mipi_dbi_emul: mipi-dbi-emul {
+                    compatible = "zephyr,mipi-dbi-emul";
+                    width = <135>;
+                    height = <240>;
+                    ram-width = <240>;
+                    ram-height = <320>;
+                    x-gap = <52>;
+                    y-gap = <40>;
+                    inverted-panel;
+                    #address-cells = <1>;
+                    #size-cells = <0>;
+
+                    st7789v: st7789v@0 {
+                            compatible = "sitronix,st7789v";
+                            reg = <0>;
+                            mipi-max-frequency = <DT_FREQ_M(20)>;
+                            mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
+                            width = <135>;
+                            height = <240>;
+                            x-offset = <52>;
+                            y-offset = <40>;
+                            rotation = <270>;
+                            display-inversion;
+                            pixel-format = "rgb565x";
+                    };
+            };
+    };
+
+    &sdl_dc {
+            status = "disabled";
+    };
+
+    &input_sdl_touch {
+            display = <&mipi_dbi_emul>;
+            swapped-x-y;
+            inverted-y;
+            screen-width = <135>;
+            screen-height = <240>;
+    };
