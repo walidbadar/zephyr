@@ -333,6 +333,13 @@
 				touch-late-release;
 				prox-timeout-20s;
 			};
+
+			cst3530@13 {
+				compatible = "hynitron,cst3530";
+				reg = <0x13>;
+				int-gpios = <&test_gpio 0 0>;
+				reset-gpios = <&test_gpio 1 0>;
+			};
 		};
 
 		spi@2 {
