@@ -1,0 +1,34 @@
+# Copyright (c) 2026 Muhammad Waleed Badar
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Hynitron CST3530 capacitive touch panel controller
+
+  The driver reports a single touch point.
+
+compatible: "hynitron,cst3530"
+
+include: [i2c-device.yaml, touchscreen-common.yaml]
+
+properties:
+  int-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      Interrupt GPIO. The controller asserts it when a frame of touch data is
+      available. Active low.
+
+  reset-gpios:
+    type: phandle-array
+    description: Reset GPIO. Active low.
+
+examples:
+  - |
+    &i2c0 {
+      cst3530: touchscreen@58 {
+        compatible = "hynitron,cst3530";
+        reg = <0x58>;
+        int-gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
+        reset-gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+      };
+    };
