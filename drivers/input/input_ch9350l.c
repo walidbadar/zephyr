@@ -88,9 +88,9 @@ struct ch9350l_data {
 
 struct ch9350l_config {
 	const struct device *uart;
-	const int *kb_codemap;
+	const uint16_t *kb_codemap;
 	const size_t kb_codemap_len;
-	const int *mouse_codemap;
+	const uint16_t *mouse_codemap;
 	const size_t mouse_codemap_len;
 };
 
@@ -395,16 +395,23 @@ static int ch9350l_init(struct device const *dev)
 	return ret;
 }
 
+#define CH9350L_CODEMAP(inst, prop)								\
+	COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, prop), (ch9350l_##prop##_##inst), (NULL))
+
 #define CH9350L_DEFINE(inst)									\
 	static struct ch9350l_data ch9350l_data_##inst = {0};					\
 												\
+	IF_ENABLED(DT_INST_NODE_HAS_PROP(inst, kb_codemap), (					\
+	static const uint16_t ch9350l_kb_codemap_##inst[] = DT_INST_PROP(inst, kb_codemap);))	\
+	IF_ENABLED(DT_INST_NODE_HAS_PROP(inst, mouse_codemap), (				\
+	static const uint16_t ch9350l_mouse_codemap_##inst[] =					\
+		DT_INST_PROP(inst, mouse_codemap);))						\
+												\
 	static struct ch9350l_config const ch9350l_config_##inst = {				\
 		.uart = DEVICE_DT_GET(DT_INST_BUS(inst)),					\
-		.kb_codemap = COND_CODE_1(DT_NODE_HAS_PROP(DT_DRV_INST(inst), kb_codemap),	\
-					  ((int []) DT_INST_PROP(inst, kb_codemap)), NULL),	\
+		.kb_codemap = CH9350L_CODEMAP(inst, kb_codemap),				\
 		.kb_codemap_len = DT_INST_PROP_LEN_OR(inst, kb_codemap, 0),			\
-		.mouse_codemap = COND_CODE_1(DT_NODE_HAS_PROP(DT_DRV_INST(inst), mouse_codemap),\
-				((int []) DT_INST_PROP(inst, mouse_codemap)), NULL),		\
+		.mouse_codemap = CH9350L_CODEMAP(inst, mouse_codemap),				\
 		.mouse_codemap_len = DT_INST_PROP_LEN_OR(inst, mouse_codemap, 0),		\
 	};											\
 												\
